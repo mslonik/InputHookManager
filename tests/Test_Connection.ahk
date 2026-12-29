@@ -1,0 +1,216 @@
+﻿/*
+	Purpose:	Tests of the connection: InputHookClient.ahk with the manager as a separate program. Messages of Windows are real, the keyboard is simulated.
+	How to run:	RunAll.ps1, or: AutoHotkey64.exe /ErrorStdOut=utf-8 Test_Connection.ahk | more
+	License:	MIT, see LICENSE.
+*/
+#Include Common.ahk
+#Include ..\InputHookClient.ahk
+global T_Title := "InputHookManagerTest" ProcessExist(), T_Got := "", T_Text := "", T_Lost := 0, T_Hooks := 0, T_Problem := "", T_Act := ""
+T_InputHookClient.Title := T_Title, T_InputHookClient.File := A_ScriptDir '\manager_process.ahk" "' T_Title	;the title is a parameter
+OnExit((*) => T_CloseManager())
+global Client := T_InputHookClient("Test", 2, {Char: T_OnChar, KeyDown: (Vk, *) => T_Add("(down " Vk ")"), KeyUp: (Vk, *) => T_Add("(up " Vk ")"), Forget: (*) => T_Add("(forget)"), Lost: (*) => T_Lose(), HookChanged: (*) => T_AddHook(), Problem: (Text) => T_SetProblem(Text)})
+T_RunAll()
+
+T_Add(Text)
+{
+	global T_Got .= Text
+}
+T_Lose()
+{
+	global T_Lost += 1
+}
+T_AddHook()
+{
+	global T_Hooks += 1
+}
+T_SetProblem(Text)
+{
+	global T_Problem := Text
+}
+T_OnChar(Char, IsMenu)	;replaces "btw" with "by the way"
+{
+	global T_Got .= IsMenu ? "[" Char "]" : Char, T_Text
+	if (T_Act)
+		return T_Act(Char, IsMenu)
+	T_Text .= Char
+	if (SubStr(T_Text, -3) = "btw" and Client.Begin(3) = 1)
+		Client.Write("by the way"), Client.End(), T_Text := ""
+}
+T_CloseManager()
+{
+	local Pid := 0
+	DetectHiddenWindows(true)
+	while (Pid := WinExist(T_Title " ahk_class AutoHotkeyGUI") ? WinGetPID() : 0)
+		ProcessClose(Pid), ProcessWaitClose(Pid, 2)
+	try FileDelete(A_Temp "\" T_Title ".txt")
+}
+T_Do(W, L := 0) => DllCall("SendMessageTimeoutW", "Ptr", Client.Manager, "UInt", T_InputHookClient.Message("Test"), "Ptr", W, "Ptr", L, "UInt", 0, "UInt", 2000, "Ptr*", &R := 0)
+T_Type(Text)
+{
+	loop parse, Text
+		T_Do(1, Ord(A_LoopField))
+}
+T_Screen() => (T_Do(2), FileRead(A_Temp "\" T_Title ".txt", "UTF-8"))
+T_New()
+{
+	global T_Got := "", T_Text := "", T_Act := ""
+	T_Equal(Client.Connect(), 1, "connected"), T_Do(1, 8)
+	T_Equal(T_Until(() => InStr(T_Got, Chr(8))), 1, "the first character"), T_Got := ""
+}
+T_After(Text) => SubStr(T_Screen(), InStr(T_Screen(), Chr(8), , -1) + 1) = Text
+
+Test_ManagerIsStarted()
+{
+	local Start := A_TickCount
+	T_Equal(Client.Connect(), 1), T_Equal(Client.IsWelcome, 1), T_Equal(Client.HookTime > 0, 1), T_Out("      connected after " A_TickCount - Start " ms")
+}
+
+Test_Replacement()
+{
+	T_New(), T_Type("a btw b"), T_Equal(T_Until(() => T_After("a by the way b")), 1, T_Screen()), T_Equal(T_Got, "a btw b")
+}
+
+Test_NothingIsLostWhenTheProgramIsBusy()	;it cannot take messages for a moment; they wait
+{
+	local Expected := "", i, End
+	T_New()
+	loop 200
+		Expected .= Chr(97 + Mod(A_Index, 26))
+	loop 20
+	{
+		T_Type(SubStr(Expected, (A_Index - 1) * 10 + 1, 10)), Critical("On"), End := A_TickCount + 30
+		while (A_TickCount < End)
+			i := Sqrt(A_Index)
+		Critical("Off"), Sleep(-1)
+	}
+	T_Equal(T_Until(() => StrLen(T_Got) >= 200), 1, T_Got), T_Equal(T_Got, Expected)
+}
+
+Test_TimeOfAnswer()
+{
+	global T_Act
+	local F := 0, a := 0, Times := "", T, Stamp := 0
+	T_New(), DllCall("QueryPerformanceFrequency", "Int64*", &F), T_Act := (*) => DllCall("QueryPerformanceCounter", "Int64*", &Stamp)
+	loop 500
+	{
+		Stamp := 0, DllCall("QueryPerformanceCounter", "Int64*", &a), T_Do(1, 97)
+		while (!Stamp)
+			Sleep(-1)
+		Times .= Format("{:.3f}", (Stamp - a) * 1000 / F) "`n"
+	}
+	T := StrSplit(Sort(RTrim(Times, "`n"), "N"), "`n"), T_Out("      key -> manager -> program: typical " T[250] " ms, 99 % " T[495] " ms, worst " T[500] " ms"), T_Equal(T[250] < 5, 1)
+}
+
+Test_Menu()
+{
+	global T_Act := ""
+	T_New(), T_Act := (Char, IsMenu) => IsMenu ? (Client.Begin(), Client.Write("two"), Client.End()) : Char = "m" ? (Client.Begin(1), Client.Menu(() => true)) : 0
+	T_Type("xm2y"), T_Equal(T_Until(() => T_After("xtwoy")), 1, T_Screen()), T_Equal(T_Until(() => T_Got = "xm[2]y"), 1, T_Got)
+}
+
+Test_MenuIsConfirmedOnlyAsLongAsItIsOpen()
+{
+	global T_Act
+	local IsOpen := true, Time := T_InputHookClient.KeepTime
+	T_InputHookClient.KeepTime := 100, T_New(), T_Act := (Char, IsMenu) => Char = "m" ? (Client.Begin(1), Client.Menu(() => IsOpen)) : 0
+	T_Type("m"), Sleep(1200), T_Type("x"), T_Equal(T_After(""), 1, "the menu is open longer than the limit of the manager"), IsOpen := false, T_Equal(T_Until(() => !Client.IsMenu), 1), T_Type("y")
+	T_Equal(T_Until(() => T_After("y")), 1, T_Screen()), T_InputHookClient.KeepTime := Time
+}
+
+Test_LongSoundWhenAMenuOpens()	;found with real keys: the key typed ahead waited too long and text stayed blocked
+{
+	global T_Act
+	T_New(), T_Act := (Char, IsMenu) => IsMenu ? (Client.Begin(), Client.Write("two"), Client.End()) : Char = "m" ? (Client.Begin(1), Client.Menu(() => true), Critical("On"), T_Busy(300), Critical("Off")) : 0
+	T_Type("m2 c"), T_Equal(T_Until(() => T_After("two c")), 1, T_Screen()), T_Type("d"), T_Equal(T_Until(() => T_After("two cd")), 1, T_Screen())
+}
+
+Test_Pause()	;F10, picture menu
+{
+	T_New(), Client.IsPaused := true, T_Type("btw"), Sleep(100), Client.IsPaused := false, T_Type("d"), T_Equal(T_Until(() => T_Got = "d"), 1, T_Got), T_Equal(T_After("btwd"), 1)
+}
+
+Test_ErrorInTheProgram()	;the manager gets an answer although the function failed
+{
+	global T_Act := "", T_Errors := 0
+	local OnFail := (*) => (T_Errors++, 1)
+	T_New(), OnError(T_OnError, 0), OnError(OnFail), T_Act := (*) => (Error("test") is Error ? T_Fail() : 0)
+	T_Type("a"), Sleep(100), T_Act := "", OnError(OnFail, 0), OnError(T_OnError), T_Type("b"), T_Equal(T_Until(() => InStr(T_Got, "b")), 1), T_Equal(T_Errors, 1)
+}
+T_Fail()
+{
+	throw Error("test")
+}
+
+Test_TypingWhenTheProgramIsBusy()	;it stopped for a moment: nothing is lost
+{
+	T_New(), Critical("On"), T_Type("a"), T_Busy(150), T_Type("b btw c btw d"), T_Busy(400), Critical("Off")
+	T_Equal(T_Until(() => T_After("ab by the way c by the way d")), 1, T_Screen()), T_Equal(T_Until(() => T_Got = "ab btw c btw d"), 1, T_Got), T_Type(" btw"), T_Equal(T_Until(() => T_After("ab by the way c by the way d by the way")), 1, T_Screen())
+}
+
+Test_ProgramIsBusyVeryLong()	;it is disconnected and comes back
+{
+	T_New(), T_Type("a"), Critical("On"), T_Busy(1500), Critical("Off")
+	T_Equal(T_Until(() => InStr(T_Got, "(forget)")), 1, T_Got), T_Type("btw"), T_Equal(T_Until(() => T_After("aby the way")), 1, T_Screen())
+}
+T_Busy(Time)
+{
+	local End := A_TickCount + Time, x
+	while (A_TickCount < End)
+		x := Sqrt(A_Index)
+}
+
+Test_ProgramClosedDuringReplacement()	;held keys have to appear
+{
+	local Pid := 0
+	T_New(), Run('"' A_AhkPath '" "' A_ScriptDir '\client_process.ahk" "' T_Title '"', , , &Pid), Sleep(700)
+	T_Type("ak"), Sleep(30), T_Type("xyz"), T_Equal(T_Until(() => T_After("axyz")), 1, T_Screen()), T_Equal(ProcessExist(Pid), 0), T_Equal(T_Until(() => InStr(T_Got, "xyz")), 1)
+}
+
+Test_HookWasInstalledAgain()
+{
+	local Old, Count
+	T_New(), Old := Client.HookTime, Count := T_Hooks, Sleep(20), T_Do(3), T_Equal(T_Until(() => T_Hooks = Count + 1), 1), T_Equal(Client.HookTime > Old, 1)
+}
+
+Test_ManagerIsClosedDuringReplacement()	;the program is informed and the manager is started again
+{
+	global T_Lost
+	local Start
+	T_New(), T_Lost := 0, T_Equal(Client.Begin(), 1), T_CloseManager(), T_Equal(Client.Write("x"), 0, "the program knows that nothing was written"), Client.End()
+	Start := A_TickCount, T_Equal(T_Until(() => T_Lost = 1 and Client.IsWelcome, 8000), 1), T_Out("      works again after " A_TickCount - Start " ms"), T_New(), T_Type("btw"), T_Equal(T_Until(() => T_After("by the way")), 1)
+}
+
+Test_HungManagerIsClosed()	;otherwise it could hold keys back for ever
+{
+	global T_Lost
+	local Start, Pid := 0
+	T_New(), T_Lost := 0, DllCall("GetWindowThreadProcessId", "Ptr", Client.Manager, "UInt*", &Pid), T_Equal(Client.Begin(), 1), T_Do(4), Sleep(30), Start := A_TickCount, T_Equal(Client.Write("x"), 0, "the program does not wait for ever")
+	T_Equal(T_Until(() => T_Lost = 1 and Client.IsWelcome, 12000), 1), T_Out("      replaced after " A_TickCount - Start " ms"), T_Equal(ProcessExist(Pid), 0), T_New(), T_Type("btw"), T_Equal(T_Until(() => T_After("by the way")), 1)
+}
+
+Test_LongTextIsNotWrittenTwice()	;writing may take longer than the limit of one order, the manager is busy but not hung
+{
+	local Time := T_InputHookClient.OrderTime
+	T_New(), T_InputHookClient.OrderTime := 300, T_Do(5, 1500), T_Equal(Client.Write("long"), 1), T_InputHookClient.OrderTime := Time, T_Equal(T_After("long"), 1, T_Screen())
+}
+
+Test_OlderManagerIsReplaced()
+{
+	local Pid := 0
+	Client.Close(), Client.IsClosed := false, T_CloseManager(), Run('"' A_AhkPath '" "' T_InputHookClient.File '" 0.9.0', , , &Pid), Sleep(600), T_Equal(ProcessExist(Pid), Pid)
+	Client.LastStart := 0, T_New(), T_Equal(ProcessExist(Pid), 0), T_Type("btw"), T_Equal(T_Until(() => T_After("by the way")), 1)
+}
+
+Test_ManagerCannotBeStarted()
+{
+	local File := T_InputHookClient.File, Time := T_InputHookClient.StartTime
+	Client.Close(), Client.IsClosed := false, T_CloseManager(), T_InputHookClient.File := A_WinDir "\System32\nothing.ahk", T_InputHookClient.StartTime := 0, Client.Starts := 3, Client.DefineProp("Start", {Call: (*) => 0})
+	Client.Connect(200), T_InputHookClient.File := File, T_InputHookClient.StartTime := Time, Client.DeleteProp("Start")
+	T_Equal(InStr(T_Problem, "could not be started") > 0, 1), T_Equal(InStr(T_Problem, "nothing.ahk") > 0, 1)
+}
+
+Test_ManagerClosesItselfAfterTheLastProgram()
+{
+	local Pid
+	Client.LastStart := 0, T_New(), DetectHiddenWindows(true), Pid := WinGetPID(Client.Manager), Client.Close(), T_Equal(ProcessWaitClose(Pid, 3), 0)
+}
