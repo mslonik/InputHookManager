@@ -129,6 +129,25 @@ Test_Pause()	;F10, picture menu
 	T_New(), Client.IsPaused := true, T_Type("btw"), Sleep(100), Client.IsPaused := false, T_Type("d"), T_Equal(T_Until(() => T_Got = "d"), 1, T_Got), T_Equal(T_After("btwd"), 1)
 }
 
+Test_ChangeAndCatch()	;as ShiftFunctions: Shift before a letter gives a capital, Shift after a letter gives "Ą"
+{
+	global T_Act
+	local Last := "", Results := ""
+	T_New(), Client.WatchKeys(1), T_Act := OnChar, Client.On.KeyUp := OnUp
+	T_Do(6, 65), T_Type("x"), T_Do(7, 65), T_Do(6, 0xA0), T_Do(7, 0xA0), T_Equal(T_Until(() => Client.IsCatching), 1), T_Type("a"), T_Equal(T_Until(() => T_After("xA")), 1, T_Screen()), T_Equal(Client.IsCatching, 0)
+	T_Do(6, 0xA0), T_Do(7, 0xA0), T_Equal(T_Until(() => T_After("xĄ")), 1, T_Screen()), T_Type("a"), T_Do(6, 0xA0), T_Do(7, 0xA0), T_Type("bc"), T_Equal(T_Until(() => T_After("xĄĄbc")), 1, T_Screen()), T_Equal(Results, "111")
+	T_Equal(Client.Change(1, "x"), 2, "only as an answer"), Client.On.KeyUp := (Vk, *) => T_Add("(up " Vk ")"), T_Equal(InStr(T_Got, "(down 65)") > 0, 1, "all keys")
+	OnChar(Char, *) => (Last := Char, Client.IsCatching ? (Results .= Client.Change(1, "A"), Client.Catch(false)) : 0)
+	OnUp(Vk, *) => Vk != 0xA0 ? 0 : Last = "x" ? (Last := "", Client.Catch(true)) : Results .= Client.Change(1, "Ą")
+}
+
+Test_ProgramCanBeRecognized()	;Hotstrings does not have to restart ShiftFunctions if it is connected
+{
+	global T_Hooks
+	T_New(), T_Equal(T_InputHookClient.IsUsedBy(A_ScriptHwnd), 1), T_Equal(T_InputHookClient.IsUsedBy(DllCall("GetShellWindow", "Ptr")), 0)
+	T_Hooks := 0, T_Equal(T_InputHookClient.MakeFirst(), 1), T_Equal(T_Until(() => T_Hooks = 1), 1)
+}
+
 Test_ErrorInTheProgram()	;the manager gets an answer although the function failed
 {
 	global T_Act := "", T_Errors := 0
@@ -192,6 +211,14 @@ Test_LongTextIsNotWrittenTwice()	;writing may take longer than the limit of one 
 {
 	local Time := T_InputHookClient.OrderTime
 	T_New(), T_InputHookClient.OrderTime := 300, T_Do(5, 1500), T_Equal(Client.Write("long"), 1), T_InputHookClient.OrderTime := Time, T_Equal(T_After("long"), 1, T_Screen())
+}
+
+Test_ManagerWhichIsNotReadyYet()	;its window exists, but it does not answer yet: it must not be taken for an old version
+{
+	local Quits := 0, W := Gui(, T_Title "Early"), Old := T_InputHookClient.Title, Second := T_InputHookClient("Second", 3, {}), Count := (*) => (Quits++, 0)
+	OnMessage(T_InputHookClient.Message("Quit"), Count), T_InputHookClient.Title := T_Title "Early", Second.LastStart := A_TickCount
+	Second.Tick(), Sleep(50), T_InputHookClient.Title := Old, OnMessage(T_InputHookClient.Message("Quit"), Count, 0), W.Destroy()
+	T_Equal(Quits, 0), T_Equal(Second.Manager, 0)
 }
 
 Test_OlderManagerIsReplaced()

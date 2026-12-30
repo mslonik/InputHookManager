@@ -2,7 +2,7 @@
 
 A small helper program for Windows. It reads the keyboard **once** for several programs which correct or replace typed text, so they do not disturb each other.
 
-It is used by [Hotstrings](https://github.com/mslonik/Hotstrings). You do not have to download, install or start it: it is a part of *Hotstrings* and starts together with it.
+It is used by [Hotstrings](https://github.com/mslonik/Hotstrings) and [ShiftFunctions](https://github.com/mslonik/ShiftFunctions), together or each of them alone. You do not have to download, install or start it: it is a part of both programs and starts together with them.
 
 - [Questions and answers](#questions-and-answers)
 - [How it works](#how-it-works)
@@ -18,7 +18,7 @@ It is used by [Hotstrings](https://github.com/mslonik/Hotstrings). You do not ha
 
 **Does it save what I type?** No. It keeps only keys which are not handled yet, usually for less than a millisecond. Nothing is saved, and nothing is sent anywhere except to connected programs on the same computer.
 
-**Can it block my keyboard?** Each key goes directly to your program, and only then the text is corrected if necessary. Keys are held back only when a text is being replaced or a menu is displayed. If the program which does it stops working, held keys are released after 3 seconds at the latest.
+**Can it block my keyboard?** Each key goes directly to your program, and only then the text is corrected if necessary. Keys are held back only when a text is being replaced, when a menu is displayed, or when the next letter has to be changed before it appears (*Shift* tapped in *ShiftFunctions*). If the program which does it stops working, held keys are released after 3 seconds at the latest.
 
 ## How it works
 
@@ -27,7 +27,7 @@ Without it, each program reads the keyboard on its own. The result depends on th
 ```
       keyboard
          |
-  InputHookManager  <-->  program 1, program 2, ...  (asked in fixed order)
+  InputHookManager  <-->  1. ShiftFunctions, 2. Hotstrings, ...  (asked in fixed order)
          |
        screen
 ```
@@ -36,12 +36,14 @@ Without it, each program reads the keyboard on its own. The result depends on th
 2. *InputHookManager* asks connected programs, one after another: *is there anything to do?*
 3. Usually the answer is *nothing*. The whole question takes about 0.1 ms.
 4. If a program wants to replace a text, *InputHookManager* erases the old text, writes the new one, and holds back what you type in the meantime. Then it writes the held keys in the right order.
+5. The next program sees the changed text. If *ShiftFunctions* changes `s` into `ś`, *Hotstrings* gets *Backspace* and `ś`, as if you had typed it yourself.
 
 ## What happens if something goes wrong
 
 | Situation | Result |
 | :--- | :--- |
 | A program is busy for a moment | Typing goes on, and the program gets the keys later. If a text has to be replaced, everything typed after it is erased and written again. |
+| A program holds the next letter and does not answer | The letter appears after 1 s, the next ones without waiting. |
 | It does not answer for 5 s | It is not asked any more and a message is displayed. When the program answers again, the message disappears and everything works as before. |
 | It stops working or is closed in the middle of a replacement | Held keys appear on the screen: at once if it was closed, after 3 s if it hangs. |
 | *InputHookManager* is closed | Typing works. The connected program starts it again within about 1 s. |
@@ -79,7 +81,7 @@ OnForget()	;mouse click, another window: the cursor is somewhere else
 }
 ```
 
-`T_InputHookClient(Name, Position, Functions, Level := 1)`: programs with a lower *Position* are asked first (*Hotstrings* has 2). Texts sent by other scripts with a *SendLevel* lower than *Level* are ignored.
+`T_InputHookClient(Name, Position, Functions, Level := 1)`: programs with a lower *Position* are asked first (*ShiftFunctions* has 1, *Hotstrings* has 2). Texts sent by other scripts with a *SendLevel* lower than *Level* are ignored. If several programs are connected, the lowest *Level* is used.
 
 Functions called by the client; you can leave out those which you do not need:
 
@@ -103,6 +105,11 @@ Methods of the client:
 | `Begin(Back := 0)` | Erases *Back* characters and holds keys back. Returns 1 = done, 2 = refused, because the cursor was moved or your program did not answer for 5 s, 0 = *InputHookManager* is not running. |
 | `Write(Text, Mode := "Input", Level := 0)` | Writes a text, in the same format as the command `Send`. *Mode*: Input, Event, Play or CapsLock. |
 | `End()` | The replacement is ready, held keys are released. |
+| `Change(Back, Text, Keys := "")` | *Begin*, *Write* and *End* in one order, for short corrections. Only as an answer to `Char`, or to `KeyUp` of *Shift* after `WatchKeys()`. *Back* last characters, including the present one, are replaced with *Text*. The next programs see it as if it had been typed. *Keys*: what has to be pressed if it is different from *Text*, e.g. `+{Enter}`. Returns 1 = done, 2 = refused, because something else was typed or the cursor was moved. |
+| `Catch(IsOn)` | The next character is held back until your program answers, so it can be changed before it is displayed. |
+| `WatchKeys(OutLevel := 0)` | `KeyDown` and `KeyUp` are called for all keys. *OutLevel* is the *SendLevel* of `Change()`. |
+| `T_InputHookClient.IsUsedBy(Hwnd)` | True if another AutoHotkey program with this main window uses *InputHookManager*. |
+| `T_InputHookClient.MakeFirst()` | For a program which is not connected and has its own keyboard hook, to be called after its start: *InputHookManager* gets each key before it. |
 | `Menu(IsOpen)` | Your menu is displayed: characters are blocked and come to `Char` one by one, until `Begin()` or `End()`. `IsOpen` is a function which returns true as long as the menu is displayed. |
 | `IsPaused` | Set it to true to ignore the keyboard for some time. |
 | `Close()` | Disconnects. |

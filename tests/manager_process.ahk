@@ -23,6 +23,7 @@ class T_ManagerProcess extends T_InputHookManager
 	StartHook() => this.Hook := {MinSendLevel: 1}
 	NewHook(IsHolder) => {Input: "", Count: 0, IsClosed: false, Start: (*) => 0, Stop: (*) => 0}
 	WaitForKey() => 0
+	KeysFor(Text, Back := 0, IsUnicode := false) => (Back > 0 ? "{BackSpace " Back "}" : "") (Text = "" ? "" : "{Raw}" Text)
 	Foreground() => 1
 	Tell(Text) => this.Screen .= "[message]"
 	HideTold() => this.Screen := StrReplace(this.Screen, "[message]")
@@ -40,8 +41,13 @@ class T_ManagerProcess extends T_InputHookManager
 			Sleep(-1)
 		this.Slow := 0, this.Put(Text), this.IsSending := false
 	}
-	Put(Text) => this.Screen := RegExMatch(Text, "^\{BackSpace (\d+)\}$", &M) ? SubStr(this.Screen, 1, -M[1]) : this.Screen (SubStr(Text, 1, 5) = "{Raw}" ? SubStr(Text, 6) : Text)
-	OnTest(W, L, *)	;W = 1: key with the code L; 2: writes the screen to a file; 3: hook was installed again
+	Put(Text)
+	{
+		if (RegExMatch(Text, "^\{BackSpace (\d+)\}", &M))
+			this.Screen := SubStr(this.Screen, 1, -M[1]), Text := SubStr(Text, M.Len + 1)
+		this.Screen .= SubStr(Text, 1, 5) = "{Raw}" ? SubStr(Text, 6) : Text
+	}
+	OnTest(W, L, *)	;W = 1: key with the code L; 2: writes the screen to a file; 3: hook was installed again; 6, 7: key with the code L down, up
 	{
 		local File := A_Temp "\" T_InputHookManager.Title ".txt"
 		Critical("On")
@@ -53,6 +59,10 @@ class T_ManagerProcess extends T_InputHookManager
 			FileOpen(File, "w", "UTF-8").Write(this.Screen)
 		else if (W = 3)
 			this.RestartHook()
+		else if (W = 6)
+			this.OnKeyDown(this.Hook, L, 0)
+		else if (W = 7)
+			this.OnKeyUp(this.Hook, L, 0)
 		else if (W = 5)
 			this.Slow := L
 		else if (W = 4)	;the main part of the program stops for ever, only the hook works

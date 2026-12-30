@@ -19,7 +19,7 @@ class T_FakeManager extends T_InputHookManager	;the same logic, but the outside 
 {
 	__New()
 	{
-		this.Time := 1000, this.Screen := "", this.Sent := "", this.Late := "", this.LateKeys := [], this.Window1 := 1, this.Dead := Map(), this.Messages := [], this.IsQuit := false, this.Answers := Map(), this.Log := "", this.Keys := []
+		this.Time := 1000, this.IsReal := false, this.Real := Map(), this.Screen := "", this.Sent := "", this.Late := "", this.LateKeys := [], this.Window1 := 1, this.Dead := Map(), this.Messages := [], this.IsQuit := false, this.Answers := Map(), this.Log := "", this.Keys := []
 		super.__New(), this.StartHook(), this.Active := 1
 	}
 	NewHook(IsHolder) => T_FakeHook(IsHolder)
@@ -32,6 +32,9 @@ class T_FakeManager extends T_InputHookManager	;the same logic, but the outside 
 	Quit() => this.IsQuit := true
 	SetWatch(Time) => 0
 	WaitForKey() => 0
+	IsDown(Vk) => this.Real.Has(Vk)
+	CharOfKey(Key, IsShift) => IsShift ? StrUpper(Chr(Key)) : StrLower(Chr(Key))	;simulated keyboard: number of the key = code of the capital letter
+	KeysFor(Text, Back := 0, IsUnicode := false) => this.IsReal ? super.KeysFor(Text, Back, IsUnicode) : (Back > 0 ? "{BackSpace " Back "}" : "") (Text = Chr(27) ? "{Esc}" : Text = "" ? "" : "{Raw}" Text)
 	Tell(Text) => this.Messages.Push(Text)
 	HideTold() => this.Messages := []
 	PumpMessages()	;characters which were waiting in the queue of messages
@@ -48,17 +51,17 @@ class T_FakeManager extends T_InputHookManager	;the same logic, but the outside 
 		if (this.Dead.Has(P.Hwnd))
 			return 0
 		this.Log .= P.Hwnd ":" (Kind = E.Char ? "" : Kind = E.MenuChar ? "menu " : Kind = E.Forget ? "forget" : Kind = E.Welcome ? "welcome" : Kind = E.HookChanged ? "hook" : Kind = E.KeyDown ? "down " (Data & 0xFF) : "up " (Data & 0xFF)) (Kind = E.Char or Kind = E.MenuChar ? T_InputHookManager.Unpack(Data) : "") " "
-		if (Kind = E.Char or Kind = E.MenuChar)
-			this.Keys.Push([P.Hwnd, Seq, T_InputHookManager.Unpack(Data)])
+		if (Seq)
+			this.Keys.Push([P.Hwnd, Seq, Kind = E.KeyUp ? "up" : T_InputHookManager.Unpack(Data)])
 		return 1
 	}
 	Type(Mode, Level, Text)
 	{
 		local M
 		this.Sent .= "<" Mode Level ">" Text
-		if (RegExMatch(Text, "i)^(\{Blind\})?\{BackSpace(?: (\d+))?\}$", &M))
-			this.Screen := SubStr(this.Screen, 1, -(M[2] = "" ? 1 : M[2]))
-		else
+		if (RegExMatch(Text, "i)^(\{Blind\})?\{BackSpace(?: (\d+))?\}", &M))
+			this.Screen := SubStr(this.Screen, 1, -(M[2] = "" ? 1 : M[2])), Text := SubStr(Text, M.Len + 1)
+		if (Text != "")
 			this.Screen .= SubStr(Text, 1, 5) = "{Raw}" ? SubStr(Text, 6) : Text = "{Esc}" ? "" : Text
 	}
 	; - - - simulated user
@@ -74,8 +77,10 @@ class T_FakeManager extends T_InputHookManager	;the same logic, but the outside 
 		if (this.Holder)
 			this.OnHeldKeyDown(this.Holder, 8, 14)
 		else
-			this.Screen := SubStr(this.Screen, 1, -1), this.Queue.Push({Kind: E.KeyDown, Data: 8, Held: false, IsKnown: false}), this.Pump()
+			this.Screen := SubStr(this.Screen, 1, -1), this.Queue.Push(T_InputHookManager.Item(E.KeyDown, 8)), this.Pump()
 	}
+	Shift(IsDown) => IsDown ? this.OnKeyDown(this.Hook, 0xA0, 0x2A) : this.OnKeyUp(this.Hook, 0xA0, 0x2A)
+	Tap() => (this.Shift(true), this.Work(), this.Shift(false), this.Work())
 	Work()	;connected programs answer: Answers[Hwnd](Manager, Seq, Char) or nothing
 	{
 		local K
@@ -236,7 +241,7 @@ Test_TextIsForgottenInAnotherWindow()
 Test_KeysKeepTheirOrder()
 {
 	local M := T_Connected()
-	M.Press("a"), M.Queue.Push({Kind: E.KeyDown, Data: 0x25, Held: false, IsKnown: false}), M.Pump(), M.Press("b"), T_Equal(M.Log, "7:a "), M.Work(), T_Equal(M.Log, "7:a 7:down 37 7:b ")
+	M.Press("a"), M.Queue.Push(T_InputHookManager.Item(E.KeyDown, 0x25)), M.Pump(), M.Press("b"), T_Equal(M.Log, "7:a "), M.Work(), T_Equal(M.Log, "7:a 7:down 37 7:b ")
 }
 
 Test_NoAnswerIn100ms()
@@ -333,6 +338,155 @@ Test_TwoProgramsAreAskedInFixedOrder()
 	local M := T_FakeManager()
 	M.Command(7, "Hello|2|1|Hotstrings"), M.Command(5, "Hello|1|1|ShiftFunctions"), M.Log := "", M.Press("a"), T_Equal(M.Log, "5:a "), M.Answer(5, M.Asked.Seq), T_Equal(M.Log, "5:a 7:a ")
 	T_Equal(M.Command(5, "Begin|0|0"), 1), T_Equal(M.Command(7, "Write|Input|0|x"), 0, "only one program can write"), M.Command(5, "End"), T_Equal(M.Command(7, "Write|Input|0|x"), 1)
+}
+
+T_ShiftProgram()	;as ShiftFunctions: Shift after "a" gives "ą", Shift before a letter gives a capital
+{
+	local Last := "", IsTapped := false
+	return Answer
+	Answer(M, Hwnd, Seq, Char)
+	{
+		if (Char = "up")
+		{
+			if (Last == "a" or Last == "A")
+				M.Command(Hwnd, "Change|" Seq "|1|" (Last := Last == "a" ? "ą" : "Ą")), Last := ""
+			else
+				IsTapped := true, M.Command(Hwnd, "Catch|1"), M.Answer(Hwnd, Seq)
+			return
+		}
+		if (IsTapped)
+			M.Command(Hwnd, "Change|" Seq "|1|" (Last := StrUpper(Char))), IsTapped := false, M.Command(Hwnd, "Catch|0")
+		else
+			Last := Char, M.Answer(Hwnd, Seq)
+	}
+}
+
+T_WithShift(Pairs*)	;both programs: 5 = ShiftFunctions, 7 = Hotstrings
+{
+	local M := T_Connected(Pairs*)
+	M.Command(5, "Hello|1|2|ShiftFunctions"), M.Command(5, "Keys|1|1"), M.Answers[5] := T_ShiftProgram(), M.Log := "", M.Sent := ""
+	return M
+}
+
+Test_AllKeys()	;ShiftFunctions has to know if another key was pressed together with Shift
+{
+	local M := T_WithShift()
+	M.OnKeyDown(M.Hook, 0x41, 0x1E), M.Press("a"), M.OnKeyUp(M.Hook, 0x41, 0x1E), M.Work(), T_Equal(M.Log, "5:down 65 5:a 7:a 5:up 65 "), M.Log := ""
+	M.OnKeyDown(M.Hook, 0x25, 0x14B), T_Equal(M.Log, "5:down 37 7:down 37 "), M.Log := "", M.OnKeyDown(M.Hook, 0xE8, 0), M.OnKeyUp(M.Hook, 0xE8, 0), T_Equal(M.Log, "", "the probe of the hook")
+}
+
+Test_LevelIsTheLowestOne()	;a program must not lose texts because of another one
+{
+	local M := T_FakeManager()
+	M.Command(5, "Hello|1|2|ShiftFunctions"), T_Equal(M.Level, 2), M.Command(7, "Hello|2|1|Hotstrings"), T_Equal(M.Level, 1), M.Command(7, "Bye"), T_Equal(M.Level, 2), M.Command(5, "Level|3"), T_Equal(M.Hook.MinSendLevel, 3)
+}
+
+Test_ChangeAfterShift()	;a, Shift: the next program sees Backspace and the new letter
+{
+	local M := T_WithShift("ą", "aż")
+	M.Write("xa"), M.Log := "", M.Shift(true), T_Equal(M.Log, "5:down 160 7:down 160 "), M.Log := "", M.Shift(false), T_Equal(M.Log, "5:up 160 ", "the next one waits"), T_Equal(M.Holder, "")
+	M.Command(5, "Change|" M.Asked.Seq "|1|ą"), T_Equal(M.Screen, "xą"), T_Equal(M.Log, "5:up 160 7:down 8 7:up 8 7:ą "), M.Keys.RemoveAt(1), M.Work(), T_Equal(M.Screen, "xaż", "the new letter completes a triggerstring")
+	T_Equal(M.Log, "5:up 160 7:down 8 7:up 8 7:ą 7:up 160 "), T_Equal(M.Holder, ""), T_Equal(M.Asked, "")
+}
+
+Test_ChangeIsWrittenWithItsLevel()	;so a program which is not connected can read it, but never the manager itself
+{
+	local M := T_FakeManager()
+	M.Command(5, "Hello|1|2|ShiftFunctions"), M.Command(5, "Keys|1|1"), M.Answers[5] := T_ShiftProgram(), M.Write("a"), M.Tap(), T_Equal(M.Sent, "<Input1>{BackSpace 1}{Raw}ą"), M.Sent := ""
+	M.Tap(), M.Write("b1"), T_Equal(M.Sent, "<Input1>{Raw}B", "nothing is erased, because the letter was held back"), T_Equal(M.Screen, "ąB1"), M.Command(7, "Hello|2|1|Hotstrings"), M.Sent := "", M.Tap(), M.Write("c"), T_Equal(M.Sent, "<Input0>{Raw}C")
+}
+
+Test_TappedShiftHoldsTheNextCharacter()
+{
+	local M := T_WithShift("S", "Z")
+	M.Write("x "), M.Tap(), T_Equal(M.Holder != "", 1), M.Time += 60000, M.Watch(), T_Equal(M.Holder != "", 1, "no limit is necessary: the key is held only until the answer")
+	M.Log := "", M.Press("s"), T_Equal(M.Screen, "x "), T_Equal(M.Log, "5:s "), M.Work(), T_Equal(M.Screen, "x Z"), T_Equal(M.Log, "5:s 7:S ", "the other program gets the capital letter"), T_Equal(M.Holder, "")
+}
+
+Test_LetterTypedBeforeHolding()	;fast typing: the letter is on the screen before the program knows about Shift
+{
+	local M := T_WithShift()
+	M.Write("x "), M.Shift(true), M.Shift(false), M.Press("s"), M.Press("t"), T_Equal(M.Screen, "x st"), M.Work(), T_Equal(M.Screen, "x St"), T_Equal(M.Holder, "")
+	M.Write(" a"), M.Shift(true), M.Shift(false), M.Press("b"), M.Late := "c", M.Work(), T_Equal(M.Screen, "x St ąbc"), T_Equal(InStr(M.Log, "7:down 8 7:up 8 7:ą 7:up 160 5:b 7:b 5:c 7:c ") > 0, 1, M.Log)
+}
+
+Test_HeldCharacterWithoutChange()	;the program has nothing to do with it, or it does not answer
+{
+	local M := T_WithShift()
+	M.Command(5, "Catch|1"), M.Press("1"), T_Equal(M.Screen, ""), M.Answer(5, M.Asked.Seq), T_Equal(M.Screen, "1"), T_Equal(M.Log, "5:1 7:1 "), M.Work()
+	M.Press("2"), M.Time += 900, M.Watch(), T_Equal(M.Screen, "1", "it may take longer, because nothing is on the screen yet"), M.Time += 200, M.Watch(), T_Equal(M.Screen, "12"), M.Answer(7, M.Asked.Seq), M.Press("3"), T_Equal(M.Screen, "123", "next keys do not wait"), T_Equal(M.Command(5, "Change|" M.Programs[1].Pending[1].Seq "|1|x"), 2, "too late")
+}
+
+Test_BackspaceWhenTheNextCharacterIsHeld()
+{
+	local M := T_WithShift()
+	M.Write("xy"), M.Command(5, "Catch|1"), M.Log := "", M.Back(), T_Equal(M.Screen, "x"), T_Equal(M.Log, "5:down 8 7:down 8 "), M.Command(5, "Catch|0"), T_Equal(M.Holder, "")
+}
+
+Test_ProgramClosedWhenTheNextCharacterIsHeld()
+{
+	local M := T_WithShift()
+	M.Command(5, "Catch|1"), M.Press("a"), M.Dead[5] := 1, M.Watch(), T_Equal(M.Screen, "a"), M.Work(), T_Equal(M.Holder, "")
+	M := T_WithShift(), M.Command(5, "Catch|1"), M.Command(5, "Bye"), T_Equal(M.Holder, "")
+	M := T_WithShift(), M.Command(5, "Catch|1"), M.Press("a"), M.Time += 6000, M.Watch(), M.Watch(), T_Equal(M.Programs[1].IsSilent, 1), M.Work(), T_Equal(M.Screen, "a"), T_Equal(M.Programs[1].IsSilent, 0)
+}
+
+Test_ChangeWithOtherKeys()	;Shift + Enter: what is pressed is different from what other programs see
+{
+	local M := T_WithShift()
+	M.Command(5, "Catch|1"), M.Press("`n"), M.Log := "", M.Command(5, "Change|" M.Asked.Seq "|1|+{Enter}" Chr(31) "`n"), T_Equal(M.Sent, "<Input0>+{Enter}"), T_Equal(M.Log, "7:`n ")
+}
+
+Test_LateChange()	;the program was busy for more than 1 s. Nothing was typed after it: it is still possible
+{
+	local M := T_WithShift(), Seq
+	M.Write("a"), M.Shift(true), M.Shift(false), Seq := M.Asked.Seq, M.Time += 1100, M.Watch(), T_Equal(M.Asked, ""), M.Log := "", T_Equal(M.Command(5, "Change|" Seq "|1|ą"), 1), T_Equal(M.Screen, "ą"), T_Equal(M.Log, "7:down 8 7:up 8 7:ą "), M.Keys := [], M.Answer(7, M.Asked.Seq)
+	M.Write("a"), M.Shift(true), M.Shift(false), Seq := M.Asked.Seq, M.Time += 1100, M.Watch(), M.Press("b"), T_Equal(M.Command(5, "Change|" Seq "|1|ą"), 2), T_Equal(M.Screen, "ąab")
+}
+
+Test_ChangeAfterMouseClick()	;the cursor is somewhere else
+{
+	local M := T_WithShift()
+	M.Write("a"), M.Shift(true), M.Shift(false), M.OnMouse(), M.Work(), T_Equal(M.Screen, "a"), T_Equal(M.Owner, ""), T_Equal(M.Holder, ""), T_Equal(M.Asked, ""), T_Equal(InStr(M.Log, "7:up 160 5:forget 7:forget") > 0, 1, "the next program is asked as usual")
+}
+
+Test_ShiftReleasedByAutoHotkey()	;the user holds Shift during a longer text: the letter comes as a small one
+{
+	local M := T_Connected()
+	M.Command(7, "Begin|0|0"), M.Real[0xA0] := 1, M.Shift(true), M.OnHeldKeyDown(M.Holder, 0x44, 0), M.Press("d"), M.OnHeldKeyDown(M.Holder, 0x31, 0), M.Press("ż"), M.Shift(false), M.OnHeldKeyDown(M.Holder, 0x45, 0), M.Press("E"), M.OnHeldKeyDown(M.Holder, 0x46, 0), M.Press("f")
+	M.Command(7, "Write|Input|0|text"), M.Command(7, "End"), M.Work(), T_Equal(M.Screen, "textDżef"), T_Equal(M.Shifts.Count, 0)
+	M.IsSending := true, M.Shift(true), M.Real.Delete(0xA0), T_Equal(M.IsShiftHeld(), 1, "released by AutoHotkey"), M.IsSending := false, T_Equal(M.IsShiftHeld(), 1, "Windows does not know about it yet"), M.Time += 100, T_Equal(M.IsShiftHeld(), 0, "its release was not reported")
+}
+
+Test_ShiftOfTheUserIsNotReleased()	;what is really sent
+{
+	local M := T_FakeManager()
+	M.IsReal := true, T_Equal(M.KeysFor("a"), "{Raw}a"), T_Equal(M.KeysFor("A"), "{Blind}{U+0041}", "this script does not press Shift"), T_Equal(M.KeysFor("ś", 1, true), "{Blind}{BackSpace 1}{U+015B}"), T_Equal(M.KeysFor("", 3), "{Blind}{BackSpace 3}"), T_Equal(M.KeysFor("🙂"), "{Blind}{U+1F642}")
+	M.Shifts[0xA0] := 1, M.Real[0xA0] := 1, T_Equal(M.KeysFor("a"), "{Blind}{U+0061}"), T_Equal(M.KeysFor("`n"), "{Blind}{Enter}", "Shift + Enter"), M.Real[0x11] := 1, T_Equal(M.KeysFor("", 1), "{BackSpace 1}", "Ctrl + Backspace would erase a word")
+}
+
+Test_ShiftInAMenu()	;Shift + Tab moves in the menu, it is not a tapped Shift
+{
+	local M := T_WithShift()
+	M.Write("a"), M.Press("m"), M.Work(), M.Command(7, "Begin|0|1"), M.Command(7, "Menu"), M.Log := "", M.Shift(true), M.Press("`t"), T_Equal(M.Log, "5:down 160 7:down 160 5:down 0 7:menu `t ")
+	M.Answer(7, M.Asked.Seq), M.Shift(false), T_Equal(M.Command(5, "Change|" M.Asked.Seq "|1|x"), 2, "the text must not be changed now"), T_Equal(M.Screen, "a"), T_Equal(M.IsMenu, 1), T_Equal(M.Asked, "")
+	M.Log := "", M.Tap(), M.Log := "", M.Command(7, "End"), T_Equal(M.Log, "5:down 0 5:up 0 ", "it was not a tapped Shift"), M.Log := "", M.Command(7, "Begin|0|0"), M.Command(7, "End"), T_Equal(M.Log, "")
+}
+
+Test_ReplacementAndShift()	;". s" gives "S", then Shift gives "Ś": both programs one after another
+{
+	local M := T_WithShift(". a", ". A")
+	M.Press("."), M.Press(" "), M.Press("a"), M.Shift(true), M.Shift(false), T_Equal(M.Screen, ". a"), M.Answers[5] := T_Told(M, "A"), M.Work(), T_Equal(M.Screen, ". Ą"), T_Equal(M.Holder, "")
+}
+T_Told(M, Letter)	;Hotstrings informs ShiftFunctions about the last letter with its own message
+{
+	return (M, Hwnd, Seq, Char) => Char = "up" ? M.Command(Hwnd, "Change|" Seq "|1|" (M.Screen = ". A" ? "Ą" : "error")) : M.Answer(Hwnd, Seq)
+}
+
+Test_AnotherWindowIsNoticedBeforeShift()	;otherwise the tapped Shift would be forgotten together with the old window
+{
+	local M := T_WithShift()
+	M.Write("a"), M.Window1 := 2, M.Log := "", M.Shift(true), M.Shift(false), T_Equal(M.Log, "5:forget 7:forget 5:down 160 7:down 160 5:up 160 "), M.Work(), M.Log := "", M.Press("b"), T_Equal(InStr(M.Log, "forget"), 0)
 }
 
 Test_SilentProgramDoesNotStopTheOtherOne()
