@@ -228,6 +228,33 @@ Test_OlderManagerIsReplaced()
 	Client.LastStart := 0, T_New(), T_Equal(ProcessExist(Pid), 0), T_Type("btw"), T_Equal(T_Until(() => T_After("by the way")), 1)
 }
 
+T_RunLow(Line)	;starts a program with lower rights than this one: the same relation as between an ordinary program and one which was run as administrator. Returns its process id
+{
+	local Token := 0, Low := 0, Sid := 0, Label := Buffer(16, 0), Info := Buffer(104, 0), Process := Buffer(24, 0), Command := Buffer(2000, 0), Pid := 0
+	DllCall("advapi32\OpenProcessToken", "Ptr", DllCall("GetCurrentProcess", "Ptr"), "UInt", 0x8B, "Ptr*", &Token), DllCall("advapi32\DuplicateTokenEx", "Ptr", Token, "UInt", 0x2000000, "Ptr", 0, "Int", 2, "Int", 1, "Ptr*", &Low)
+	DllCall("advapi32\ConvertStringSidToSidW", "Str", "S-1-16-4096", "Ptr*", &Sid), NumPut("Ptr", Sid, "UInt", 0x20, Label), DllCall("advapi32\SetTokenInformation", "Ptr", Low, "Int", 25, "Ptr", Label, "UInt", 16)	;25 = TokenIntegrityLevel
+	StrPut(Line, Command), NumPut("UInt", 104, Info)
+	if (DllCall("advapi32\CreateProcessAsUserW", "Ptr", Low, "Ptr", 0, "Ptr", Command, "Ptr", 0, "Ptr", 0, "Int", 0, "UInt", 0, "Ptr", 0, "Ptr", 0, "Ptr", Info, "Ptr", Process))
+		Pid := NumGet(Process, 16, "UInt"), DllCall("CloseHandle", "Ptr", NumGet(Process, 0, "Ptr")), DllCall("CloseHandle", "Ptr", NumGet(Process, 8, "Ptr"))
+	DllCall("LocalFree", "Ptr", Sid), DllCall("CloseHandle", "Ptr", Low), DllCall("CloseHandle", "Ptr", Token)
+	return Pid
+}
+
+Test_ManagerWithLowerRights()	;it cannot send keys to the program, so the user has to know about it
+{
+	local Pid
+	Client.Close(), Client.IsClosed := false, T_CloseManager(), T_SetProblem(""), Client.IsTold := false
+	Pid := T_RunLow('"' A_AhkPath '" "' T_InputHookClient.File '"'), T_Equal(Pid > 0, 1), T_Equal(T_Until(() => DllCall("FindWindowW", "Ptr", 0, "Str", T_Title, "Ptr"), 4000), 1), Client.LastStart := A_TickCount
+	T_Equal(Client.Connect(4000), 0), T_Equal(InStr(T_Problem, "same rights") > 0, 1, T_Problem), Client.Close(), Client.IsClosed := false, ProcessClose(Pid), ProcessWaitClose(Pid, 2), Client.IsTold := false
+}
+
+Test_ManagerWithHigherRights()	;the program cannot even ask it
+{
+	local Pid, h, Code := 0
+	T_New(), Pid := T_RunLow('"' A_AhkPath '" "' A_ScriptDir '\client_process.ahk" "' T_Title '" rights'), h := DllCall("OpenProcess", "UInt", 0x101000, "Int", 0, "UInt", Pid, "Ptr")
+	T_Equal(DllCall("WaitForSingleObject", "Ptr", h, "UInt", 8000), 0, "the message appeared"), DllCall("GetExitCodeProcess", "Ptr", h, "UInt*", &Code), DllCall("CloseHandle", "Ptr", h), T_Equal(Code, 42)
+}
+
 Test_ManagerCannotBeStarted()
 {
 	local File := T_InputHookClient.File, Time := T_InputHookClient.StartTime
