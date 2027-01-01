@@ -79,6 +79,8 @@ class T_FakeManager extends T_InputHookManager	;the same logic, but the outside 
 		else
 			this.Screen := SubStr(this.Screen, 1, -1), this.Queue.Push(T_InputHookManager.Item(E.KeyDown, 8)), this.Pump()
 	}
+	KeyCatcher(IsOn) => this.IsTabHotkey := IsOn
+	PressKey(Char) => this.HasProp("IsTabHotkey") and this.IsTabHotkey ? this.OnCaughtKey(Char) : this.Press(Char)	;Tab or Enter
 	Shift(IsDown) => IsDown ? this.OnKeyDown(this.Hook, 0xA0, 0x2A) : this.OnKeyUp(this.Hook, 0xA0, 0x2A)
 	Tap() => (this.Shift(true), this.Work(), this.Shift(false), this.Work())
 	Work()	;connected programs answer: Answers[Hwnd](Manager, Seq, Char) or nothing
@@ -514,4 +516,40 @@ Test_VersionsAreTheSame()
 	local Client := FileRead(A_ScriptDir "\..\InputHookClient.ahk", "UTF-8"), M
 	RegExMatch(Client, 'static Version := "([\d.]+)"', &M), T_Equal(M[1], T_InputHookManager.Version), T_Equal(InStr(Client, "InputHookClient " M[1]) > 0, 1)
 	T_Equal(InStr(FileRead(A_ScriptDir "\..\InputHookManager.ahk", "UTF-8"), "InputHookManager " M[1]) > 0, 1), T_Equal(T_InputHookManager.Number("1.2.3"), 1002003)
+}
+
+;- - - - Tab and Enter do more than a character: Tab moves to the next field, Enter sends a message. They are held back if they may end a triggerstring
+Test_CaughtTabIsWrittenIfNobodyNeedsIt()
+{
+	local M := T_WithShift()
+	M.Write("ab"), T_Equal(M.Command(7, "CatchKeys|1"), 1), M.Log := "", M.PressKey("`t"), T_Equal(M.Screen, "ab", "it waits"), M.Work(), T_Equal(M.Screen, "ab`t"), T_Equal(M.Holder, "", "the next keys go to the screen"), T_Equal(M.Log, "5:`t 7:`t ")
+	M.Command(7, "CatchKeys|0"), M.Log := "", M.PressKey("`t"), T_Equal(M.Screen, "ab`t`t", "not caught any more"), M.Work(), M.Write("c"), T_Equal(M.Screen, "ab`t`tc")
+}
+Test_CaughtTabEndsTriggerstring()
+{
+	local M := T_WithShift(), Key
+	for Key in ["`t", "`n"]
+	{
+		M.Screen := "", M.Write("ab"), M.Command(7, "CatchKeys|1"), M.PressKey(Key), M.Answer(5, M.Asked.Seq), M.Sent := ""
+		T_Equal(M.Command(7, "Begin|" M.Asked.Seq "|3"), 1), T_Equal(M.Sent, "<Input0>{BackSpace 2}", "the key itself was never on the screen"), M.Command(7, "Write|Input|0|{Raw}text"), M.Command(7, "End"), M.Keys := [], T_Equal(M.Screen, "text"), T_Equal(M.Holder, "")
+	}
+}
+Test_CaughtTabStaysIfTriggerstringStays()	;option B0
+{
+	local M := T_WithShift()
+	M.Write("ab"), M.Command(7, "CatchKeys|1"), M.PressKey("`t"), M.Answer(5, M.Asked.Seq), M.Command(7, "Begin|" M.Asked.Seq "|0"), M.Command(7, "Write|Input|0|{Raw}x"), M.Command(7, "End"), M.Keys := [], T_Equal(M.Screen, "ab`tx")
+}
+Test_KeysAfterCaughtTabKeepTheirOrder()
+{
+	local M := T_WithShift()
+	M.Write("ab"), M.Command(7, "CatchKeys|1"), M.PressKey("`t"), M.Press("c"), M.Press("d"), T_Equal(M.Screen, "ab"), M.Work(), T_Equal(M.Screen, "ab`tcd"), T_Equal(M.Holder, "")
+	M := T_WithShift(), M.Write("ab"), M.Command(7, "CatchKeys|1"), M.OnCaughtKey("`t"), M.Screen .= "c", M.OnChar(M.Hook, "c"), M.Work(), T_Equal(M.Screen, "ab`tc", "it was faster than the blockade")
+}
+Test_CaughtTabNeverDisappears()
+{
+	local M := T_WithShift()
+	M.Write("ab"), M.Command(7, "CatchKeys|1"), M.PressKey("`t"), M.Answer(5, M.Asked.Seq), M.Time += 150, M.Watch(), T_Equal(M.Screen, "ab`t", "no answer in time")
+	M := T_WithShift(), M.Write("ab"), M.Command(7, "CatchKeys|1"), M.PressKey("`t"), M.Dead[7] := 1, M.Watch(), M.Work(), T_Equal(M.Screen, "ab`t", "the program was closed"), T_Equal(M.IsTabHotkey, 0), M.PressKey("`t"), T_Equal(M.Screen, "ab`t`t")
+	M := T_WithShift(), M.Write("ab"), M.Command(7, "CatchKeys|1"), M.PressKey("`t"), M.Answer(5, M.Asked.Seq), M.Forget(), T_Equal(M.Command(7, "Begin|" M.Asked.Seq "|3"), 2), M.Work(), T_Equal(M.Screen, "ab`t", "mouse was clicked in the meantime")
+	M := T_WithShift(), M.Command(7, "CatchKeys|1"), M.Command(7, "Bye"), T_Equal(M.IsTabHotkey, 0)
 }

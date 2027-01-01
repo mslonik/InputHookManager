@@ -18,7 +18,7 @@ It is used by [Hotstrings](https://github.com/mslonik/Hotstrings) and [ShiftFunc
 
 **Does it save what I type?** No. It keeps only keys which are not handled yet, usually for less than a millisecond. Nothing is saved, and nothing is sent anywhere except to connected programs on the same computer.
 
-**Can it block my keyboard?** Each key goes directly to your program, and only then the text is corrected if necessary. Keys are held back only when a text is being replaced, when a menu is displayed, or when the next letter has to be changed before it appears (*Shift* tapped in *ShiftFunctions*). If the program which does it stops working, held keys are released after 3 seconds at the latest.
+**Can it block my keyboard?** Each key goes directly to your program, and only then the text is corrected if necessary. Keys are held back only when a text is being replaced, when a menu is displayed, or when the next letter has to be changed before it appears. *Tab* and *Enter* are also held back for a moment if they may end a triggerstring, because they do more than a character: *Tab* moves to the next field and *Enter* sends a message (*Shift* tapped in *ShiftFunctions*). If the program which does it stops working, held keys are released after 3 seconds at the latest.
 
 ## How it works
 
@@ -43,7 +43,7 @@ Without it, each program reads the keyboard on its own. The result depends on th
 | Situation | Result |
 | :--- | :--- |
 | A program is busy for a moment | Typing goes on, and the program gets the keys later. If a text has to be replaced, everything typed after it is erased and written again. |
-| A program holds the next letter and does not answer | The letter appears after 1 s, the next ones without waiting. |
+| A program holds the next letter, *Tab* or *Enter* and does not answer | The key works after 0.1 to 1 s, the next ones without waiting. |
 | It does not answer for 5 s | It is not asked any more and a message is displayed. When the program answers again, the message disappears and everything works as before. |
 | It stops working or is closed in the middle of a replacement | Held keys appear on the screen: at once if it was closed, after 3 s if it hangs. |
 | *InputHookManager* is closed | Typing works. The connected program starts it again within about 1 s. |
@@ -107,6 +107,7 @@ Methods of the client:
 | `End()` | The replacement is ready, held keys are released. |
 | `Change(Back, Text, Keys := "")` | *Begin*, *Write* and *End* in one order, for short corrections. Only as an answer to `Char`, or to `KeyUp` of *Shift* after `WatchKeys()`. *Back* last characters, including the present one, are replaced with *Text*. The next programs see it as if it had been typed. *Keys*: what has to be pressed if it is different from *Text*, e.g. `+{Enter}`. Returns 1 = done, 2 = refused, because something else was typed or the cursor was moved. |
 | `Catch(IsOn)` | The next character is held back until your program answers, so it can be changed before it is displayed. |
+| `CatchKeys(IsOn)` | *Tab* and *Enter* (without *Ctrl*, *Alt*, *Shift*, *Win*) are held back until your program answers. Switch it on only as long as the typed text together with one of them is a triggerstring. From version 1.2.0. |
 | `WatchKeys(OutLevel := 0)` | `KeyDown` and `KeyUp` are called for all keys. *OutLevel* is the *SendLevel* of `Change()`. |
 | `T_InputHookClient.IsUsedBy(Hwnd)` | True if another AutoHotkey program with this main window uses *InputHookManager*. |
 | `T_InputHookClient.MakeFirst()` | For a program which is not connected and has its own keyboard hook, to be called after its start: *InputHookManager* gets each key before it. |
