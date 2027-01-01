@@ -21,6 +21,7 @@ class T_ManagerProcess extends T_InputHookManager
 		OnMessage(T_InputHookManager.Message("Test"), ObjBindMethod(this, "OnTest"), 10)
 	}
 	StartHook() => this.Hook := {MinSendLevel: 1}
+	NewWatcher() => {MinSendLevel: 0, Start: (*) => 0, Stop: (*) => 0}
 	NewHook(IsHolder) => {Input: "", Count: 0, IsClosed: false, Start: (*) => 0, Stop: (*) => 0}
 	WaitForKey() => 0
 	KeysFor(Text, Back := 0, IsUnicode := false) => (Back > 0 ? "{BackSpace " Back "}" : "") (Text = "" ? "" : "{Raw}" Text)
@@ -62,7 +63,7 @@ class T_ManagerProcess extends T_InputHookManager
 		else if (W = 6)
 			this.OnKeyDown(this.Hook, L, 0)
 		else if (W = 7)
-			this.OnKeyUp(this.Hook, L, 0)
+			this.OnKeyUp(this.Hook, L, 0), this.Watcher ? this.OnWatchedKeyUp(this.Watcher, L, 0x11D) : 0
 		else if (W = 5)
 			this.Slow := L
 		else if (W = 4)	;the main part of the program stops for ever, only the hook works

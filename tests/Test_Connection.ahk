@@ -148,6 +148,13 @@ Test_ProgramCanBeRecognized()	;Hotstrings does not have to restart ShiftFunction
 	T_Hooks := 0, T_Equal(T_InputHookClient.MakeFirst(), 1), T_Equal(T_Until(() => T_Hooks = 1), 1)
 }
 
+Test_Watcher()	;second program, which only counts released keys
+{
+	local Seen := "", Second := T_InputHookClient("Stats", 0, {KeyUp: (Vk, Sc) => Seen .= Vk "/" Sc " ", Char: (*) => Seen .= "character", Forget: (*) => Seen .= "forget"}, 5)
+	T_New(), T_Equal(Second.Connect(), 1), T_Type("btw"), T_Do(6, 65), T_Do(7, 65), T_Do(6, 163), T_Do(7, 163)
+	T_Equal(T_Until(() => Seen = "65/285 163/285 "), 1, Seen), T_Equal(T_Until(() => T_After("by the way")), 1, "the first program works as before"), Second.Close(), T_Do(7, 65), Sleep(50), T_Equal(Seen, "65/285 163/285 ", "after the end")
+}
+
 Test_ErrorInTheProgram()	;the manager gets an answer although the function failed
 {
 	global T_Act := "", T_Errors := 0

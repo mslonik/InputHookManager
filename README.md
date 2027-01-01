@@ -2,7 +2,15 @@
 
 A small helper program for Windows. It reads the keyboard **once** for several programs which correct or replace typed text, so they do not disturb each other.
 
-It is used by [Hotstrings](https://github.com/mslonik/Hotstrings) and [ShiftFunctions](https://github.com/mslonik/ShiftFunctions), together or each of them alone. You do not have to download, install or start it: it is a part of both programs and starts together with them.
+It is used by three programs, together or each of them alone:
+
+| Program | What it does |
+| :--- | :--- |
+| [Hotstrings](https://github.com/mslonik/Hotstrings) | Replaces abbreviations with full texts. |
+| [ShiftFunctions](https://github.com/mslonik/ShiftFunctions) | *Shift* pressed after a letter gives a diacritic, *Shift* pressed before it gives a capital letter. |
+| [KeyboardAndMouseStats](https://github.com/mslonik/KeyboardAndMouseStats) | Counts how often each key is pressed. It only watches. |
+
+You do not have to download, install or start it: it is a part of these programs and starts together with them.
 
 - [Questions and answers](#questions-and-answers)
 - [How it works](#how-it-works)
@@ -28,7 +36,7 @@ Without it, each program reads the keyboard on its own. The result depends on th
       keyboard
          |
   InputHookManager  <-->  1. ShiftFunctions, 2. Hotstrings, ...  (asked in fixed order)
-         |
+         |         --->  KeyboardAndMouseStats                   (only watches)
        screen
 ```
 
@@ -37,6 +45,7 @@ Without it, each program reads the keyboard on its own. The result depends on th
 3. Usually the answer is *nothing*. The whole question takes about 0.1 ms.
 4. If a program wants to replace a text, *InputHookManager* erases the old text, writes the new one, and holds back what you type in the meantime. Then it writes the held keys in the right order.
 5. The next program sees the changed text. If *ShiftFunctions* changes `s` into `ś`, *Hotstrings* gets *Backspace* and `ś`, as if you had typed it yourself.
+6. Programs which only watch get a message about each released key. They are never asked, so typing does not wait for them, and they do not get characters.
 
 ## What happens if something goes wrong
 
@@ -81,7 +90,20 @@ OnForget()	;mouse click, another window: the cursor is somewhere else
 }
 ```
 
-`T_InputHookClient(Name, Position, Functions, Level := 1)`: programs with a lower *Position* are asked first (*ShiftFunctions* has 1, *Hotstrings* has 2). Texts sent by other scripts with a *SendLevel* lower than *Level* are ignored. If several programs are connected, the lowest *Level* is used.
+`T_InputHookClient(Name, Position, Functions, Level := 1)`: programs with a lower *Position* are asked first (*ShiftFunctions* has 1, *Hotstrings* has 2). *Position* 0 means that the program only watches, see below. Texts sent by other scripts with a *SendLevel* lower than *Level* are ignored. If several programs are connected, the lowest *Level* is used.
+
+**A program which only watches** (*Position* 0, from version 1.3.0) gets `KeyUp(Vk, Sc)` for each released key, also for keys which are held back or erased. It gets no characters and does not answer anything. It has its own *Level*: with 5 or more it sees only keys pressed by the user, not texts written by *Hotstrings*. Example:
+
+```autohotkey
+Count := 0
+Client := T_InputHookClient("My counter", 0, {KeyUp: OnKeyUp}, 5)
+OnExit((*) => Client.Close()), Client.Connect()
+
+OnKeyUp(Vk, Sc)
+{
+	global Count += 1
+}
+```
 
 Functions called by the client; you can leave out those which you do not need:
 

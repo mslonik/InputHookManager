@@ -15,6 +15,13 @@ class T_FakeHook	;stands for InputHook
 	Stop() => this.IsOn := false
 }
 
+class T_FakeWatcher	;hook of programs which only watch. Order: how many times it was put on the top of the other ones
+{
+	__New(M) => (this.M := M, this.IsOn := false, this.MinSendLevel := 0, this.Order := 0)
+	Start() => (this.IsOn := true, this.Order++, this.M.IsWatcherOnTop := true)
+	Stop() => this.IsOn := false
+}
+
 class T_FakeManager extends T_InputHookManager	;the same logic, but the outside world is simulated
 {
 	__New()
@@ -22,8 +29,9 @@ class T_FakeManager extends T_InputHookManager	;the same logic, but the outside 
 		this.Time := 1000, this.IsReal := false, this.Real := Map(), this.Screen := "", this.Sent := "", this.Late := "", this.LateKeys := [], this.Window1 := 1, this.Dead := Map(), this.Messages := [], this.IsQuit := false, this.Answers := Map(), this.Log := "", this.Keys := []
 		super.__New(), this.StartHook(), this.Active := 1
 	}
-	NewHook(IsHolder) => T_FakeHook(IsHolder)
+	NewHook(IsHolder) => (IsHolder ? this.IsWatcherOnTop := false : 0, T_FakeHook(IsHolder))
 	StartHook() => (this.Hook := T_FakeHook(false), this.Hook.Start())
+	NewWatcher() => T_FakeWatcher(this)
 	Now() => this.Time
 	Foreground() => this.Window1
 	IsAlive(P) => !this.Dead.Has(P.Hwnd)
@@ -552,4 +560,46 @@ Test_CaughtTabNeverDisappears()
 	M := T_WithShift(), M.Write("ab"), M.Command(7, "CatchKeys|1"), M.PressKey("`t"), M.Dead[7] := 1, M.Watch(), M.Work(), T_Equal(M.Screen, "ab`t", "the program was closed"), T_Equal(M.IsTabHotkey, 0), M.PressKey("`t"), T_Equal(M.Screen, "ab`t`t")
 	M := T_WithShift(), M.Write("ab"), M.Command(7, "CatchKeys|1"), M.PressKey("`t"), M.Answer(5, M.Asked.Seq), M.Forget(), T_Equal(M.Command(7, "Begin|" M.Asked.Seq "|3"), 2), M.Work(), T_Equal(M.Screen, "ab`t", "mouse was clicked in the meantime")
 	M := T_WithShift(), M.Command(7, "CatchKeys|1"), M.Command(7, "Bye"), T_Equal(M.IsTabHotkey, 0)
+}
+
+Test_WatcherGetsOnlyReleasedKeys()	;e.g. KeyboardAndMouseStats: Position 0. No characters, no questions, no delays
+{
+	local M := T_FakeManager()
+	T_Equal(M.Hello(5, "Stats", 0, 5), 1), M.Hello(1, "A", 2, 1), M.Log := ""
+	M.Press("x"), M.OnWatchedKeyUp("", 88, 0x2D)
+	T_Equal(M.Log, "1:x 5:up 88 "), T_Equal(M.Keys.Length, 1, "only the other program is asked"), M.Work(), T_Equal(M.Screen, "x")
+	M.Log := "", M.OnMouse(), M.Work(), T_Equal(M.Log, "1:forget "), M.Log := "", M.Shift(true), M.Shift(false), T_Equal(InStr(M.Log, "5:"), 0, "events of the other hook")
+}
+
+Test_WatcherAlone()
+{
+	local M := T_FakeManager()
+	T_Equal(M.Watcher, ""), M.Hello(5, "Stats", 0, 5), T_Equal(M.Watcher.IsOn, 1), T_Equal(M.Watcher.MinSendLevel, 5), M.Press("ab"), M.Work(), T_Equal(M.Screen, "ab"), T_Equal(M.Keys.Length, 0), T_Equal(M.Level, 1)
+	M.Time += T_InputHookManager.EndTime + 1, M.Watch(), T_Equal(M.IsQuit, 0, "somebody is connected"), M.Command(5, "Bye"), T_Equal(M.Watcher, "", "nobody watches"), M.Time += T_InputHookManager.EndTime + 1, M.Watch(), T_Equal(M.IsQuit, 1)
+}
+
+Test_WatcherDoesNotChangeLevelsOfOthers()
+{
+	local M := T_FakeManager()
+	M.Hello(1, "A", 2, 3), M.Hello(5, "Stats", 0, 1), T_Equal(M.Level, 3), T_Equal(M.Watcher.MinSendLevel, 1), M.Command(5, "Level|4"), T_Equal(M.Level, 3), T_Equal(M.Watcher.MinSendLevel, 4)
+	M.Hello(6, "Stats 2", 0, 2), T_Equal(M.Watcher.MinSendLevel, 2), M.Command(6, "Bye"), T_Equal(M.Watcher.MinSendLevel, 4), M.Command(1, "Bye"), T_Equal(M.Level, 1)
+}
+
+Test_WatcherSeesBlockedKeys()	;found in an experiment: a hook does not get keys blocked by a hook which was started later
+{
+	local M := T_FakeManager()
+	M.Hello(1, "A", 2, 1), M.Hello(5, "Stats", 0, 5), T_Equal(M.IsWatcherOnTop, 1)
+	M.Press("x"), T_Equal(M.Command(1, "Begin|" M.Keys[1][2] "|1"), 1), T_Equal(IsObject(M.Holder), 1, "keys are held back"), T_Equal(M.IsWatcherOnTop, 1, "the watcher has to be started again above the blocking hook"), M.Command(1, "End")
+}
+
+Test_WatcherWhichWasKilled()
+{
+	local M := T_FakeManager()
+	M.Hello(5, "Stats", 0, 5), M.Dead[5] := true, M.OnWatchedKeyUp("", 88, 0), M.Watch(), T_Equal(M.Watcher, ""), T_Equal(M.Programs.Length, 0)
+}
+
+Test_KeyOfTheProbeIsNotWatched()	;see Probe()
+{
+	local M := T_FakeManager()
+	M.Hello(5, "Stats", 0, 1), M.Log := "", M.OnWatchedKeyUp("", 0xE8, 0), T_Equal(M.Log, "")
 }
